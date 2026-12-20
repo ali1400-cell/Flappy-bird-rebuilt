@@ -3,27 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Retro Flappy Bird</title>
+<title>Retro Flappy Bird – Boss Edition</title>
 <style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    margin: 0;
     background: #111;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
     height: 100vh;
     font-family: 'Courier New', Courier, monospace;
-    color: #fff;
     overflow: hidden;
   }
   canvas {
-    background: #6fb3f0;
-    image-rendering: pixelated;
-    border: 4px solid #fff;
-    box-shadow: 0 0 25px rgba(0,0,0,0.6);
-    cursor: pointer;
     display: block;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+    background: #6fb3f0;
+    cursor: pointer;
   }
   .overlay {
     position: absolute;
@@ -34,212 +32,295 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    z-index: 10;
+    color: #fff;
+    z-index: 20;
   }
-  .overlay.visible { display: flex; }
-  h1 { font-size: 48px; margin: 0 0 10px; text-shadow: 4px 4px #000; }
-  p { font-size: 18px; margin: 6px 0; }
+  .overlay.show { display: flex; }
+  h1 { font-size: 8vw; margin: 0 0 10px; text-shadow: 6px 6px #000; }
+  h2 { font-size: 5vw; margin: 0 0 10px; color: #ff4444; text-shadow: 4px 4px #000; }
+  p { font-size: 2.5vw; margin-bottom: 20px; }
   button {
-    padding: 10px 22px;
-    font-size: 20px;
+    padding: 12px 30px;
+    font-size: 3vw;
     font-family: inherit;
     background: #ffcc00;
-    border: 4px solid #000;
+    border: 6px solid #000;
     cursor: pointer;
   }
-  button:active { transform: translateY(2px); }
+  button:active { transform: translateY(4px); }
 </style>
 </head>
 <body>
 
-<canvas id="canvas" width="320" height="480"></canvas>
+<canvas id="cvs"></canvas>
 
-<div id="startScreen" class="overlay visible">
+<div id="startScreen" class="overlay show">
   <h1>RETRO BIRD</h1>
   <p>Press SPACE or Click to Flap</p>
-  <button onclick="startGame()">START GAME</button>
+  <button onclick="startGame()">START</button>
 </div>
 
 <div id="gameOverScreen" class="overlay">
-  <h1 style="color:#ff4444;">GAME OVER</h1>
+  <h2>GAME OVER</h2>
   <p id="finalScore">Score: 0</p>
   <button onclick="startGame()">TRY AGAIN</button>
 </div>
 
+<div id="winScreen" class="overlay">
+  <h2 style="color:#0f0;">YOU WIN!</h2>
+  <p id="winScore">Final Score: 0</p>
+  <button onclick="startGame()">PLAY AGAIN</button>
+</div>
+
 <script>
 /* =========================
-   SETUP & CONSTANTS
+   SETUP & RESPONSIVE CANVAS
    ========================= */
-var cvs = document.getElementById("canvas");
-var ctx = cvs.getContext("2d");
+const cvs = document.getElementById('cvs');
+const ctx = cvs.getContext('2d');
+ctx.imageSmoothingEnabled = false; // crisp retro pixels
 
-// Crisp retro pixel rendering
-ctx.imageSmoothingEnabled = false;
-
-var GAP = 100;
-var PIPE_SPEED = 1.4;
-var PIPE_SPAWN_DIST = 170;
-var GRAVITY = 0.25;
-var FLAP_STRENGTH = -4.8;
-var BIRD_X = 60;
-var GROUND_HEIGHT = 96;
-
-/* =========================
-   ASSETS
-   ========================= */
-var birdImg = new Image();
-var bgImg = new Image();
-var fgImg = new Image();
-var pipeNorthImg = new Image();
-var pipeSouthImg = new Image();
-
-birdImg.src = "images/bird.png";
-bgImg.src = "images/bg.png";
-fgImg.src = "images/fg.png";
-pipeNorthImg.src = "images/pipeNorth.png";
-pipeSouthImg.src = "images/pipeSouth.png";
-
-var flySnd = new Audio("sounds/fly.mp3");
-var scoreSnd = new Audio("sounds/score.mp3");
-
-function playSound(sound) {
-  try {
-    var clone = sound.cloneNode();
-    clone.play().catch(function(){});
-  } catch(e) {}
+let W, H;
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  cvs.width = W;
+  cvs.height = H;
 }
+window.addEventListener('resize', resize);
+resize();
 
 /* =========================
-   GAME STATE
+   GAME CONFIG (EASY MODE)
    ========================= */
-var state = "START"; // START | PLAYING | GAMEOVER
-var score = 0;
-var pipes = [];
-var bird = {
-  x: BIRD_X,
-  y: cvs.height / 2,
-  vy: 0,
-  width: 34,
-  height: 24,
-  angle: 0
+const CFG = {
+  gravity: 0.13,
+  flap: -7,                 // strong, easy jump
+  pipeSpeed: 1.1,           // slow pipes
+  pipeGap: 300,             // huge gap
+  pipeSpawnDist: 450,       // pipes spawn far apart
+  groundRatio: 0.14
 };
 
-var lastTime = 0;
+let state = 'START'; // START | PLAYING | BOSS | GAMEOVER | WIN
+let score = 0;
+let projectilesDodged = 0;
+
+let bird = {
+  x: 0, y: 0, vy: 0,
+  w: 0, h: 0,
+  angle: 0,
+  color: '#f1c40f'
+};
+
+let pipes = [];
+let boss = null;
+let projectiles = [];
+let bossShootTimer = 0;
+
+let lastTime = 0;
+
+/* =========================
+   ASSETS (optional images)
+   ========================= */
+const birdImg = new Image(); birdImg.src = 'images/bird.png';
+const bgImg   = new Image(); bgImg.src   = 'images/bg.png';
+const fgImg   = new Image(); fgImg.src   = 'images/fg.png';
+const pipeN   = new Image(); pipeN.src   = 'images/pipeNorth.png';
+const pipeS   = new Image(); pipeS.src   = 'images/pipeSouth.png';
+
+function hasImg(img) { return img.complete && img.naturalHeight !== 0; }
+
+/* =========================
+   INIT / RESET
+   ========================= */
+function resetBird() {
+  bird.x = W * 0.15;
+  bird.y = H * 0.4;
+  bird.vy = 0;
+  bird.w = W * 0.08;
+  bird.h = W * 0.05;
+  bird.angle = 0;
+}
+
+function spawnPipe() {
+  const groundH = H * CFG.groundRatio;
+  const minH = 80;
+  const maxH = H - groundH - CFG.pipeGap - minH;
+  const h = Math.floor(Math.random() * (maxH - minH)) + minH;
+  return {
+    x: W,
+    y: -h,                 // top pipe goes above screen
+    w: W * 0.14,
+    h: h,
+    passed: false
+  };
+}
+
+function startGame() {
+  state = 'PLAYING';
+  score = 0;
+  projectilesDodged = 0;
+  pipes = [];
+  projectiles = [];
+  boss = null;
+  bossShootTimer = 0;
+  resetBird();
+  pipes.push(spawnPipe());
+
+  document.getElementById('startScreen').classList.remove('show');
+  document.getElementById('gameOverScreen').classList.remove('show');
+  document.getElementById('winScreen').classList.remove('show');
+
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+}
+
+function gameOver() {
+  state = 'GAMEOVER';
+  document.getElementById('finalScore').textContent = 'Score: ' + score;
+  document.getElementById('gameOverScreen').classList.add('show');
+}
+
+function winGame() {
+  state = 'WIN';
+  document.getElementById('winScore').textContent = 'Final Score: ' + score;
+  document.getElementById('winScreen').classList.add('show');
+}
+
+function enterBoss() {
+  state = 'BOSS';
+  pipes = [];
+  projectiles = [];
+  bossShootTimer = 0;
+  boss = {
+    x: W - W * 0.25,
+    y: H * 0.2,
+    w: W * 0.2,
+    h: H * 0.55,
+    color: '#e74c3c'
+  };
+}
 
 /* =========================
    INPUT
    ========================= */
 function flap() {
-  if (state !== "PLAYING") return;
-  bird.vy = FLAP_STRENGTH;
+  if (state !== 'PLAYING' && state !== 'BOSS') return;
+  bird.vy = CFG.flap;
   bird.angle = -25;
-  playSound(flySnd);
 }
 
-document.addEventListener("keydown", function(e) {
-  if (e.code === "Space" || e.code === "ArrowUp") {
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
     e.preventDefault();
-    if (state === "START") startGame();
+    if (state === 'START') startGame();
     else flap();
   }
 });
 
-cvs.addEventListener("mousedown", function() {
-  if (state === "START") startGame();
+cvs.addEventListener('mousedown', () => {
+  if (state === 'START') startGame();
   else flap();
 });
 
-function startGame() {
-  state = "PLAYING";
-  score = 0;
-  pipes = [];
-  bird.x = BIRD_X;
-  bird.y = cvs.height / 2;
-  bird.vy = 0;
-  bird.angle = 0;
-
-  document.getElementById("startScreen").classList.remove("visible");
-  document.getElementById("gameOverScreen").classList.remove("visible");
-
-  pipes.push(spawnPipe(cvs.width));
-  lastTime = performance.now();
-  requestAnimationFrame(loop);
-}
-
-function spawnPipe(x) {
-  var minH = 40;
-  var maxH = cvs.height - GROUND_HEIGHT - GAP - minH;
-  var pipeH = pipeNorthImg.naturalHeight || 320;
-  var y = Math.floor(Math.random() * (maxH - minH)) + minH;
-  // y is negative so the top pipe can extend above the screen
-  return {
-    x: x,
-    y: y - pipeH,
-    passed: false
-  };
-}
-
-function gameOver() {
-  state = "GAMEOVER";
-  document.getElementById("finalScore").innerText = "Score: " + score;
-  document.getElementById("gameOverScreen").classList.add("visible");
-}
+cvs.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (state === 'START') startGame();
+  else flap();
+}, { passive: false });
 
 /* =========================
    UPDATE
    ========================= */
-function update(dt) {
-  if (state !== "PLAYING") return;
+function rectIntersect(a, b) {
+  // smaller hitbox than visual for forgiving easy play
+  const pad = 0.35;
+  return (
+    a.x + a.w * pad > b.x &&
+    a.x + a.w * (1 - pad) < b.x + b.w &&
+    a.y + a.h * pad < b.y + b.h &&
+    a.y + a.h * (1 - pad) > b.y
+  );
+}
 
-  // --- Bird physics ---
-  bird.vy += GRAVITY * dt;
+function update(dt) {
+  if (state !== 'PLAYING' && state !== 'BOSS') return;
+
+  // ---------- Bird ----------
+  bird.vy += CFG.gravity * dt;
   bird.y += bird.vy * dt;
 
-  // Smooth rotation: tilt up on flap, dive down when falling
-  var targetAngle = bird.vy > 0 ? Math.min(bird.vy * 3, 60) : -25;
+  const targetAngle = bird.vy > 0 ? Math.min(bird.vy * 4, 60) : -25;
   bird.angle += (targetAngle - bird.angle) * 0.15 * dt;
 
-  // Ceiling / floor collision
-  if (bird.y < 0 || bird.y + bird.height > cvs.height - GROUND_HEIGHT) {
+  const groundH = H * CFG.groundRatio;
+  if (bird.y < 0 || bird.y + bird.h > H - groundH) {
     gameOver();
     return;
   }
 
-  // --- Pipes ---
-  for (var i = pipes.length - 1; i >= 0; i--) {
-    var p = pipes[i];
-    p.x -= PIPE_SPEED * dt;
+  // ---------- Normal Pipes (score < 10) ----------
+  if (state === 'PLAYING') {
+    for (let i = pipes.length - 1; i >= 0; i--) {
+      const p = pipes[i];
+      p.x -= CFG.pipeSpeed * dt;
 
-    var pipeW = pipeNorthImg.naturalWidth || 52;
-    var pipeH = pipeNorthImg.naturalHeight || 320;
-    var constant = pipeH + GAP;
-    var topBottom = p.y + pipeH;
-    var bottomTop = p.y + constant;
+      const topBottom = p.y + p.h;
+      const bottomTop = p.y + p.h + CFG.pipeGap;
 
-    // Collision (AABB)
-    if (
-      bird.x + bird.width > p.x &&
-      bird.x < p.x + pipeW &&
-      (bird.y < topBottom || bird.y + bird.height > bottomTop)
-    ) {
-      gameOver();
-      return;
+      if (rectIntersect(bird, { x: p.x, y: p.y, w: p.w, h: p.h }) ||
+          rectIntersect(bird, { x: p.x, y: bottomTop, w: p.w, h: H - groundH - bottomTop })) {
+        gameOver();
+        return;
+      }
+
+      if (!p.passed && p.x + p.w < bird.x) {
+        p.passed = true;
+        score++;
+        if (score >= 10) enterBoss();
+      }
+
+      if (p.x + p.w < 0) pipes.splice(i, 1);
     }
 
-    // Score once per pipe when it passes the bird
-    if (!p.passed && p.x + pipeW < bird.x) {
-      p.passed = true;
-      score++;
-      playSound(scoreSnd);
+    if (pipes.length === 0 || pipes[pipes.length - 1].x < W - CFG.pipeSpawnDist) {
+      pipes.push(spawnPipe());
     }
-
-    // Remove off-screen pipes
-    if (p.x + pipeW < 0) pipes.splice(i, 1);
   }
 
-  // Spawn new pipes at a fixed distance instead of checking exact x equality
-  if (pipes.length === 0 || pipes[pipes.length - 1].x < cvs.width - PIPE_SPAWN_DIST) {
-    pipes.push(spawnPipe(cvs.width));
+  // ---------- Boss Phase ----------
+  if (state === 'BOSS') {
+    bossShootTimer += dt;
+    if (bossShootTimer > 100) { // shoots roughly every ~1.5s at 60fps
+      const py = Math.random() * (H - groundH - 160) + 60;
+      projectiles.push({
+        x: boss.x,
+        y: py,
+        w: W * 0.05,
+        h: W * 0.05,
+        speed: 5,
+        color: '#f39c12'
+      });
+      bossShootTimer = 0;
+    }
+
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      pr.x -= pr.speed * dt;
+
+      if (rectIntersect(bird, pr)) {
+        gameOver();
+        return;
+      }
+
+      if (pr.x + pr.w < 0) {
+        projectiles.splice(i, 1);
+        score++;
+        projectilesDodged++;
+        if (projectilesDodged >= 12) winGame(); // beat the boss by dodging 12 fireballs
+      }
+    }
   }
 }
 
@@ -247,136 +328,107 @@ function update(dt) {
    DRAW
    ========================= */
 function draw() {
-  ctx.clearRect(0, 0, cvs.width, cvs.height);
+  ctx.clearRect(0, 0, W, H);
 
-  // --- Background ---
-  if (bgImg.complete && bgImg.naturalHeight !== 0) {
-    ctx.drawImage(bgImg, 0, 0, cvs.width, cvs.height);
+  // Sky
+  if (hasImg(bgImg)) {
+    ctx.drawImage(bgImg, 0, 0, W, H);
   } else {
-    var grad = ctx.createLinearGradient(0, 0, 0, cvs.height);
-    grad.addColorStop(0, "#6fb3f0");
-    grad.addColorStop(1, "#a8d0e6");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, cvs.width, cvs.height);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#6fb3f0');
+    g.addColorStop(1, '#a8d0e6');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
   }
 
-  // --- Pipes ---
-  for (var i = 0; i < pipes.length; i++) {
-    var p = pipes[i];
-    var pipeW = pipeNorthImg.naturalWidth || 52;
-    var pipeH = pipeNorthImg.naturalHeight || 320;
-    var constant = pipeH + GAP;
-
-    if (pipeNorthImg.complete && pipeNorthImg.naturalHeight !== 0) {
-      ctx.drawImage(pipeNorthImg, p.x, p.y);
-      ctx.drawImage(pipeSouthImg, p.x, p.y + constant);
+  // Pipes
+  for (const p of pipes) {
+    const bottomTop = p.y + p.h + CFG.pipeGap;
+    if (hasImg(pipeN) && hasImg(pipeS)) {
+      ctx.drawImage(pipeN, p.x, p.y, p.w, p.h);
+      ctx.drawImage(pipeS, p.x, bottomTop, p.w, H - (H * CFG.groundRatio) - bottomTop);
     } else {
-      // Retro fallback pipes
-      ctx.fillStyle = "#5a9";
-      ctx.fillRect(p.x, p.y, pipeW, pipeH);
-      ctx.fillRect(p.x, p.y + constant, pipeW, pipeH);
-      ctx.fillStyle = "#2a3";
-      ctx.fillRect(p.x, p.y, pipeW, 8);
-      ctx.fillRect(p.x, p.y + constant, pipeW, 8);
+      ctx.fillStyle = '#5a9';
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillRect(p.x, bottomTop, p.w, H - (H * CFG.groundRatio) - bottomTop);
+      ctx.fillStyle = '#2a3';
+      ctx.fillRect(p.x, p.y, p.w, 10);
+      ctx.fillRect(p.x, bottomTop, p.w, 10);
     }
   }
 
-  // --- Bird ---
-  ctx.save();
-  ctx.translate(bird.x + bird.width / 2, bird.y + bird.height / 2);
-  ctx.rotate((bird.angle * Math.PI) / 180);
-
-  if (birdImg.complete && birdImg.naturalHeight !== 0) {
-    ctx.drawImage(birdImg, -bird.width / 2, -bird.height / 2, bird.width, bird.height);
-  } else {
-    // Retro fallback bird
-    ctx.fillStyle = "#fc3";
-    ctx.fillRect(-bird.width / 2, -bird.height / 2, bird.width, bird.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(bird.width / 2 - 6, -4, 4, 4); // eye
-  }
-  ctx.restore();
-
-  // --- Ground ---
-  if (fgImg.complete && fgImg.naturalHeight !== 0) {
-    ctx.drawImage(fgImg, 0, cvs.height - GROUND_HEIGHT, cvs.width, GROUND_HEIGHT);
-  } else {
-    ctx.fillStyle = "#c20";
-    ctx.fillRect(0, cvs.height - GROUND_HEIGHT, cvs.width, GROUND_HEIGHT);
-    ctx.fillStyle = "#900";
-    ctx.fillRect(0, cvs.height - GROUND_HEIGHT, cvs.width, 8);
+  // Boss
+  if (boss) {
+    ctx.fillStyle = boss.color;
+    ctx.fillRect(boss.x, boss.y, boss.w, boss.h);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(boss.x + boss.w * 0.6, boss.y + boss.h * 0.35, boss.w * 0.1, boss.h * 0.1); // eye
+    ctx.fillStyle = '#ffcc00';
+    ctx.fillRect(boss.x + boss.w * 0.2, boss.y + boss.h * 0.75, boss.w * 0.6, boss.h * 0.1); // mouth
   }
 
-  // --- Score (pixel-style with stroke) ---
-  ctx.fillStyle = "#fff";
-  ctx.strokeStyle = "#000";
-  ctx.lineWidth = 3;
-  ctx.font = "bold 24px 'Courier New', monospace";
-  ctx.textAlign = "left";
-  ctx.strokeText("SCORE: " + score, 10, 32);
-  ctx.fillText("SCORE: " + score, 10, 32);
-
-  // --- Retro CRT overlay (scanlines + vignette) ---
-  drawCRT();
-}
-
-function drawCRT() {
-  // Scanlines
-  ctx.strokeStyle = "rgba(0,0,0,0.12)";
-  ctx.lineWidth = 1;
-  for (var y = 0; y < cvs.height; y += 4) {
+  // Projectiles
+  for (const pr of projectiles) {
+    ctx.fillStyle = pr.color;
     ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(cvs.width, y + 0.5);
+    ctx.arc(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
     ctx.stroke();
   }
 
-  // Vignette
-  var grad = ctx.createRadialGradient(
-    cvs.width / 2, cvs.height / 2, cvs.width / 4,
-    cvs.width / 2, cvs.height / 2, cvs.width / 2
-  );
-  grad.addColorStop(0, "rgba(0,0,0,0)");
-  grad.addColorStop(1, "rgba(0,0,0,0.35)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, cvs.width, cvs.height);
-}
-
-/* =========================
-   MAIN LOOP
-   ========================= */
-function loop(now) {
-  var dt = (now - lastTime) / 16.67; // normalize to ~60 fps
-  lastTime = now;
-  if (dt > 5) dt = 5; // prevent spiral of death on tab switch
-
-  update(dt);
-  draw();
-
-  if (state === "PLAYING") {
-    requestAnimationFrame(loop);
+  // Bird
+  ctx.save();
+  ctx.translate(bird.x + bird.w / 2, bird.y + bird.h / 2);
+  ctx.rotate((bird.angle * Math.PI) / 180);
+  if (hasImg(birdImg)) {
+    ctx.drawImage(birdImg, -bird.w / 2, -bird.h / 2, bird.w, bird.h);
+  } else {
+    ctx.fillStyle = bird.color;
+    ctx.fillRect(-bird.w / 2, -bird.h / 2, bird.w, bird.h);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(bird.w / 4, -4, bird.w * 0.12, bird.h * 0.2); // eye
   }
-}
+  ctx.restore();
 
-/* =========================
-   LOADING
-   ========================= */
-var assetsLoaded = 0;
-var totalAssets = 5;
-
-function assetReady() {
-  assetsLoaded++;
-  if (assetsLoaded >= totalAssets) {
-    // Everything ready; start the render loop (will sit on START screen)
-    lastTime = performance.now();
-    requestAnimationFrame(loop);
+  // Ground
+  const groundH = H * CFG.groundRatio;
+  if (hasImg(fgImg)) {
+    ctx.drawImage(fgImg, 0, H - groundH, W, groundH);
+  } else {
+    ctx.fillStyle = '#c20';
+    ctx.fillRect(0, H - groundH, W, groundH);
+    ctx.fillStyle = '#900';
+    ctx.fillRect(0, H - groundH, W, 8);
   }
-}
 
-[birdImg, bgImg, fgImg, pipeNorthImg, pipeSouthImg].forEach(function(img) {
-  img.onload = assetReady;
-  img.onerror = assetReady; // still continue if an image is missing
-});
-</script>
-</body>
-</html>
+  // Score / Boss label
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 4;
+  ctx.font = `bold ${Math.floor(W / 18)}px 'Courier New', monospace`;
+  ctx.textAlign = 'left';
+  ctx.strokeText('SCORE: ' + score, 20, Math.floor(H / 12));
+  ctx.fillText('SCORE: ' + score, 20, Math.floor(H / 12));
+
+  if (state === 'BOSS') {
+    ctx.textAlign = 'center';
+    ctx.strokeText('BOSS! DODGE THE FIREBALLS', W / 2, Math.floor(H / 10));
+    ctx.fillText('BOSS! DODGE THE FIREBALLS', W / 2, Math.floor(H / 10));
+    ctx.textAlign = 'left';
+  }
+
+  // CRT scanlines + vignette
+  ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 4) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(W, y + 0.5);
+    ctx.stroke();
+  }
+  const v = ctx.createRadialGradient(W / 2, H / 2, W / 4, W / 2, H / 2, W / 2);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,0.35)');
+  ctx|
